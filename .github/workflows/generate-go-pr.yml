@@ -24,15 +24,28 @@ jobs:
           git config user.name "rohann-hub"
           git config user.email "rohann-hub@users.noreply.github.com"
 
-      - name: Create new branch and generate 5 Go commits
+      - name: Create new branch and generate 5 randomized Go commits
         id: commits
         run: |
-          BRANCH_NAME="${{ github.event.inputs.branch_prefix }}-$(date +%Y%m%d-%H%M%S)"
-          git checkout -b "$BRANCH_NAME"
-          mkdir -p go-utils
+          RUN_ID=$(date +%Y%m%d-%H%M%S)
+          BRANCH_NAME="${{ github.event.inputs.branch_prefix }}-${RUN_ID}"
+          TARGET_DIR="go-utils/${RUN_ID}"
 
-          # Commit 1: SHA-256 Hasher
-          cat << 'EOF' > go-utils/hasher.go
+          git checkout -b "$BRANCH_NAME"
+          mkdir -p "$TARGET_DIR"
+
+          # Shuffle 10 templates and pick 5 unique ones per run
+          SELECTED=$(shuf -e hasher worker_pool rate_limiter retry port_check base64_codec ring_buffer lru_cache ip_validator semaphore -n 5)
+
+          COUNT=0
+          for ITEM in $SELECTED; do
+            COUNT=$((COUNT + 1))
+            RAND_NUM=$((RANDOM % 9000 + 1000))
+            FILE_PATH="${TARGET_DIR}/${ITEM}_${RAND_NUM}.go"
+
+            case "$ITEM" in
+              hasher)
+                cat << EOF > "$FILE_PATH"
           package main
 
           import (
@@ -40,20 +53,22 @@ jobs:
           	"fmt"
           )
 
-          func HashSHA256(data string) string {
-          	sum := sha256.Sum256([]byte(data))
+          func HashPayload(input string) string {
+          	sum := sha256.Sum256([]byte(input))
           	return fmt.Sprintf("%x", sum)
           }
 
           func main() {
-          	fmt.Println("SentinelCore Hash:", HashSHA256("sentinel-core-payload"))
+          	payload := fmt.Sprintf("sentinel-node-%d", ${RAND_NUM})
+          	fmt.Println("SHA-256:", HashPayload(payload))
           }
           EOF
-          git add go-utils/hasher.go
-          git commit -m "feat(go): add SHA-256 string hashing utility"
+                MSG="feat(go): add SHA-256 payload hasher (#${RAND_NUM})"
+                ;;
 
-          # Commit 2: Concurrent Worker Pool
-          cat << 'EOF' > go-utils/worker_pool.go
+              worker_pool)
+                WORKERS=$((RANDOM % 4 + 2))
+                cat << EOF > "$FILE_PATH"
           package main
 
           import (
@@ -64,29 +79,30 @@ jobs:
           func worker(id int, jobs <-chan int, wg *sync.WaitGroup) {
           	defer wg.Done()
           	for j := range jobs {
-          		fmt.Printf("Worker %d processed task %d\n", id, j)
+          		fmt.Printf("[Batch ${RAND_NUM}] Worker %d processed job %d\n", id, j)
           	}
           }
 
           func main() {
-          	jobs := make(chan int, 5)
+          	jobs := make(chan int, 6)
           	var wg sync.WaitGroup
-          	for w := 1; w <= 3; w++ {
+          	for w := 1; w <= ${WORKERS}; w++ {
           		wg.Add(1)
           		go worker(w, jobs, &wg)
           	}
-          	for j := 1; j <= 5; j++ {
+          	for j := 1; j <= 6; j++ {
           		jobs <- j
           	}
           	close(jobs)
           	wg.Wait()
           }
           EOF
-          git add go-utils/worker_pool.go
-          git commit -m "feat(go): add concurrent worker pool pattern"
+                MSG="feat(go): add ${WORKERS}-worker concurrent pool (#${RAND_NUM})"
+                ;;
 
-          # Commit 3: Token Bucket Rate Limiter
-          cat << 'EOF' > go-utils/rate_limiter.go
+              rate_limiter)
+                INTERVAL=$((RANDOM % 150 + 50))
+                cat << EOF > "$FILE_PATH"
           package main
 
           import (
@@ -95,18 +111,19 @@ jobs:
           )
 
           func main() {
-          	limiter := time.Tick(150 * time.Millisecond)
+          	limiter := time.Tick(${INTERVAL} * time.Millisecond)
           	for req := 1; req <= 4; req++ {
           		<-limiter
-          		fmt.Printf("Request %d allowed at %v\n", req, time.Now().Format("15:04:05.000"))
+          		fmt.Printf("[Limiter ${RAND_NUM}] Request %d allowed at %v\n", req, time.Now().Format("15:04:05.000"))
           	}
           }
           EOF
-          git add go-utils/rate_limiter.go
-          git commit -m "feat(go): add ticker-based rate limiter"
+                MSG="feat(go): add ${INTERVAL}ms ticker rate limiter (#${RAND_NUM})"
+                ;;
 
-          # Commit 4: Exponential Backoff Retry
-          cat << 'EOF' > go-utils/retry.go
+              retry)
+                ATTEMPTS=$((RANDOM % 3 + 3))
+                cat << EOF > "$FILE_PATH"
           package main
 
           import (
@@ -115,7 +132,7 @@ jobs:
           	"time"
           )
 
-          func Retry(attempts int, sleep time.Duration, fn func() error) error {
+          func RetryWithBackoff(attempts int, sleep time.Duration, fn func() error) error {
           	for i := 0; i < attempts; i++ {
           		if err := fn(); err == nil {
           			return nil
@@ -123,29 +140,30 @@ jobs:
           		time.Sleep(sleep)
           		sleep *= 2
           	}
-          	return errors.New("all retry attempts failed")
+          	return errors.New("max retry attempts exhausted")
           }
 
           func main() {
-          	count := 0
-          	err := Retry(3, 50*time.Millisecond, func() error {
-          		count++
-          		if count < 3 {
-          			return errors.New("temporary failure")
+          	tryCount := 0
+          	err := RetryWithBackoff(${ATTEMPTS}, 30*time.Millisecond, func() error {
+          		tryCount++
+          		if tryCount < 2 {
+          			return errors.New("transient error")
           		}
-          		fmt.Println("Succeeded on attempt", count)
+          		fmt.Printf("[Task ${RAND_NUM}] Succeeded on try %d\n", tryCount)
           		return nil
           	})
           	if err != nil {
-          		fmt.Println("Error:", err)
+          		fmt.Println("Failed:", err)
           	}
           }
           EOF
-          git add go-utils/retry.go
-          git commit -m "feat(go): add exponential backoff retry helper"
+                MSG="feat(go): add exponential backoff retry helper (#${RAND_NUM})"
+                ;;
 
-          # Commit 5: Port Reachability Checker
-          cat << 'EOF' > go-utils/port_check.go
+              port_check)
+                PORT=$((RANDOM % 8000 + 1024))
+                cat << EOF > "$FILE_PATH"
           package main
 
           import (
@@ -154,9 +172,8 @@ jobs:
           	"time"
           )
 
-          func IsPortOpen(host string, port int, timeout time.Duration) bool {
-          	target := fmt.Sprintf("%s:%d", host, port)
-          	conn, err := net.DialTimeout("tcp", target, timeout)
+          func CheckTCP(host string, port int, timeout time.Duration) bool {
+          	conn, err := net.DialTimeout("tcp", fmt.Sprintf("%s:%d", host, port), timeout)
           	if err != nil {
           		return false
           	}
@@ -165,14 +182,168 @@ jobs:
           }
 
           func main() {
-          	fmt.Println("Localhost:80 open?", IsPortOpen("127.0.0.1", 80, 300*time.Millisecond))
+          	fmt.Printf("[Probe ${RAND_NUM}] 127.0.0.1:%d open=%v\n", ${PORT}, CheckTCP("127.0.0.1", ${PORT}, 200*time.Millisecond))
           }
           EOF
-          git add go-utils/port_check.go
-          git commit -m "feat(go): add TCP port reachability checker"
+                MSG="feat(go): add TCP port probe for port ${PORT} (#${RAND_NUM})"
+                ;;
+
+              base64_codec)
+                cat << EOF > "$FILE_PATH"
+          package main
+
+          import (
+          	"encoding/base64"
+          	"fmt"
+          )
+
+          func main() {
+          	raw := fmt.Sprintf("SentinelCore-Token-%d", ${RAND_NUM})
+          	encoded := base64.StdEncoding.EncodeToString([]byte(raw))
+          	decoded, _ := base64.StdEncoding.DecodeString(encoded)
+          	fmt.Printf("Encoded: %s | Decoded: %s\n", encoded, string(decoded))
+          }
+          EOF
+                MSG="feat(go): add Base64 token encoder/decoder (#${RAND_NUM})"
+                ;;
+
+              ring_buffer)
+                CAP=$((RANDOM % 5 + 3))
+                cat << EOF > "$FILE_PATH"
+          package main
+
+          import "fmt"
+
+          type RingBuffer struct {
+          	data []int
+          	size int
+          	pos  int
+          }
+
+          func NewRingBuffer(size int) *RingBuffer {
+          	return &RingBuffer{data: make([]int, 0, size), size: size}
+          }
+
+          func (r *RingBuffer) Push(val int) {
+          	if len(r.data) < r.size {
+          		r.data = append(r.data, val)
+          		return
+          	}
+          	r.data[r.pos] = val
+          	r.pos = (r.pos + 1) % r.size
+          }
+
+          func main() {
+          	rb := NewRingBuffer(${CAP})
+          	for i := 1; i <= ${CAP}+2; i++ {
+          		rb.Push(i * 10)
+          	}
+          	fmt.Printf("[Ring ${RAND_NUM}] Buffer state: %v\n", rb.data)
+          }
+          EOF
+                MSG="feat(go): add fixed-capacity ring buffer (#${RAND_NUM})"
+                ;;
+
+              lru_cache)
+                cat << EOF > "$FILE_PATH"
+          package main
+
+          import "fmt"
+
+          type Cache struct {
+          	store map[string]int
+          	order []string
+          	limit int
+          }
+
+          func (c *Cache) Put(k string, v int) {
+          	if _, exists := c.store[k]; !exists && len(c.order) >= c.limit {
+          		oldest := c.order[0]
+          		c.order = c.order[1:]
+          		delete(c.store, oldest)
+          	}
+          	c.store[k] = v
+          	c.order = append(c.order, k)
+          }
+
+          func main() {
+          	c := &Cache{store: make(map[string]int), limit: 2}
+          	c.Put("nodeA", ${RAND_NUM})
+          	c.Put("nodeB", ${RAND_NUM}+1)
+          	c.Put("nodeC", ${RAND_NUM}+2)
+          	fmt.Println("Evicted cache keys:", c.order)
+          }
+          EOF
+                MSG="feat(go): add bounded key-value cache eviction helper (#${RAND_NUM})"
+                ;;
+
+              ip_validator)
+                OCTET=$((RANDOM % 250 + 1))
+                cat << EOF > "$FILE_PATH"
+          package main
+
+          import (
+          	"fmt"
+          	"net"
+          )
+
+          func ClassifyIP(ipStr string) string {
+          	ip := net.ParseIP(ipStr)
+          	if ip == nil {
+          		return "invalid"
+          	}
+          	if ip.IsPrivate() {
+          		return "private"
+          	}
+          	return "public"
+          }
+
+          func main() {
+          	sample := fmt.Sprintf("10.0.1.%d", ${OCTET})
+          	fmt.Printf("[Net ${RAND_NUM}] %s -> %s\n", sample, ClassifyIP(sample))
+          }
+          EOF
+                MSG="feat(go): add IPv4/IPv6 private range classifier (#${RAND_NUM})"
+                ;;
+
+              semaphore)
+                SLOTS=$((RANDOM % 3 + 2))
+                cat << EOF > "$FILE_PATH"
+          package main
+
+          import (
+          	"fmt"
+          	"sync"
+          	"time"
+          )
+
+          func main() {
+          	sem := make(chan struct{}, ${SLOTS})
+          	var wg sync.WaitGroup
+          	for i := 1; i <= 5; i++ {
+          		wg.Add(1)
+          		go func(task int) {
+          			defer wg.Done()
+          			sem <- struct{}{}
+          			defer func() { <-sem }()
+          			time.Sleep(20 * time.Millisecond)
+          			fmt.Printf("[Sem ${RAND_NUM}] Completed bounded task %d\n", task)
+          		}(i)
+          	}
+          	wg.Wait()
+          }
+          EOF
+                MSG="feat(go): add channel-based concurrency semaphore (#${RAND_NUM})"
+                ;;
+            esac
+
+            git add "$FILE_PATH"
+            git commit -m "$MSG"
+          done
 
           git push -u origin "$BRANCH_NAME"
           echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
 
       - name: Open unmerged Pull Request
         env:
@@ -181,5 +352,5 @@ jobs:
           gh pr create \
             --base main \
             --head "${{ steps.commits.outputs.branch_name }}" \
-            --title "feat(go): add 5 core Go utilities" \
-            --body "Automated PR adding 5 standalone Go utility modules (`hasher.go`, `worker_pool.go`, `rate_limiter.go`, `retry.go`, `port_check.go`). Ready for manual review and merge."
+            --title "feat(go): add 5 randomized Go utilities (${{ steps.commits.outputs.run_id }})" \
+            --body "Automated PR adding 5 newly generated Go utility modules under \`go-utils/${{ steps.commits.outputs.run_id }}/\`. Ready for manual merge."
