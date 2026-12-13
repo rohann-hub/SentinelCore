@@ -1,0 +1,326 @@
+name: Generate Rust PR Commits
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_prefix:
+        description: 'Branch prefix for the PR'
+        required: false
+        default: 'feat/rust-dev'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  create-rust-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "rohann-hub"
+          git config user.email "rohann-hub@users.noreply.github.com"
+
+      - name: Create new branch and generate 5 randomized Rust commits
+        id: commits
+        run: |
+          RUN_ID=$(date +%Y%m%d-%H%M%S)
+          PREFIX="${{ github.event.inputs.branch_prefix || 'feat/rust-utils' }}"
+          BRANCH_NAME="${PREFIX}-${RUN_ID}"
+          TARGET_DIR="rust-utils/${RUN_ID}"
+
+          git checkout -b "$BRANCH_NAME"
+          mkdir -p "$TARGET_DIR"
+
+          # Shuffle 10 templates and pick 5 unique ones per run
+          SELECTED=$(shuf -e fnv_hasher thread_pool rate_limiter retry tcp_probe hex_codec ring_buffer lru_cache ip_classifier bounded_queue -n 5)
+
+          for ITEM in $SELECTED; do
+            RAND_NUM=$((RANDOM % 9000 + 1000))
+            FILE_PATH="${TARGET_DIR}/${ITEM}_${RAND_NUM}.rs"
+
+            case "$ITEM" in
+              fnv_hasher)
+                cat << EOF > "$FILE_PATH"
+          use std::hash::{DefaultHasher, Hash, Hasher};
+
+          fn hash_payload(input: &str) -> u64 {
+              let mut hasher = DefaultHasher::new();
+              input.hash(&mut hasher);
+              hasher.finish()
+          }
+
+          fn main() {
+              let payload = format!("sentinel-rust-node-{}", ${RAND_NUM});
+              println!("Digest: {:x}", hash_payload(&payload));
+          }
+          EOF
+                MSG="feat(rust): add deterministic payload hasher (#${RAND_NUM})"
+                ;;
+
+              thread_pool)
+                WORKERS=$((RANDOM % 4 + 2))
+                cat << EOF > "$FILE_PATH"
+          use std::sync::{mpsc, Arc, Mutex};
+          use std::thread;
+
+          fn main() {
+              let (tx, rx) = mpsc::channel::<usize>();
+              let rx = Arc::new(Mutex::new(rx));
+              let mut handles = Vec::new();
+
+              for id in 1..=${WORKERS} {
+                  let rx_clone = Arc::clone(&rx);
+                  handles.push(thread::spawn(move || {
+                      while let Ok(job) = rx_clone.lock().unwrap().recv() {
+                          println!("[Batch ${RAND_NUM}] Worker {} processed job {}", id, job);
+                      }
+                  }));
+              }
+
+              for job in 1..=6 {
+                  tx.send(job).unwrap();
+              }
+              drop(tx);
+
+              for h in handles {
+                  h.join().unwrap();
+              }
+          }
+          EOF
+                MSG="feat(rust): add ${WORKERS}-thread MPSC worker pool (#${RAND_NUM})"
+                ;;
+
+              rate_limiter)
+                INTERVAL=$((RANDOM % 150 + 50))
+                cat << EOF > "$FILE_PATH"
+          use std::thread;
+          use std::time::{Duration, Instant};
+
+          fn main() {
+              let step = Duration::from_millis(${INTERVAL});
+              let start = Instant::now();
+              for req in 1..=4 {
+                  thread::sleep(step);
+                  println!("[Limiter ${RAND_NUM}] Request {} allowed at {:?}", req, start.elapsed());
+              }
+          }
+          EOF
+                MSG="feat(rust): add ${INTERVAL}ms interval rate limiter (#${RAND_NUM})"
+                ;;
+
+              retry)
+                ATTEMPTS=$((RANDOM % 3 + 3))
+                cat << EOF > "$FILE_PATH"
+          use std::thread;
+          use std::time::Duration;
+
+          fn retry_with_backoff<F>(attempts: usize, mut delay: Duration, mut op: F) -> Result<(), &'static str>
+          where
+              F: FnMut() -> Result<(), &'static str>,
+          {
+              for _ in 0..attempts {
+                  if op().is_ok() {
+                      return Ok(());
+                  }
+                  thread::sleep(delay);
+                  delay *= 2;
+              }
+              Err("max retry attempts exhausted")
+          }
+
+          fn main() {
+              let mut tries = 0;
+              let res = retry_with_backoff(${ATTEMPTS}, Duration::from_millis(25), || {
+                  tries += 1;
+                  if tries < 2 {
+                      Err("transient failure")
+                  } else {
+                      println!("[Task ${RAND_NUM}] Succeeded on attempt {}", tries);
+                      Ok(())
+                  }
+              });
+              if let Err(e) = res {
+                  println!("Failed: {}", e);
+              }
+          }
+          EOF
+                MSG="feat(rust): add exponential backoff retry helper (#${RAND_NUM})"
+                ;;
+
+              tcp_probe)
+                PORT=$((RANDOM % 8000 + 1024))
+                cat << EOF > "$FILE_PATH"
+          use std::net::{SocketAddr, TcpStream};
+          use std::time::Duration;
+
+          fn check_tcp(ip: [u8; 4], port: u16, timeout_ms: u64) -> bool {
+              let addr = SocketAddr::from((ip, port));
+              TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).is_ok()
+          }
+
+          fn main() {
+              let open = check_tcp([127, 0, 0, 1], ${PORT}, 200);
+              println!("[Probe ${RAND_NUM}] 127.0.0.1:{} open={}", ${PORT}, open);
+          }
+          EOF
+                MSG="feat(rust): add TCP socket reachability probe for port ${PORT} (#${RAND_NUM})"
+                ;;
+
+              hex_codec)
+                cat << EOF > "$FILE_PATH"
+          fn encode_hex(bytes: &[u8]) -> String {
+              bytes.iter().map(|b| format!("{:02x}", b)).collect()
+          }
+
+          fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+              (0..hex.len())
+                  .step_by(2)
+                  .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+                  .collect()
+          }
+
+          fn main() {
+              let raw = format!("SentinelCore-Rust-{}", ${RAND_NUM});
+              let encoded = encode_hex(raw.as_bytes());
+              let decoded = String::from_utf8(decode_hex(&encoded).unwrap()).unwrap();
+              println!("Hex: {} | Decoded: {}", encoded, decoded);
+          }
+          EOF
+                MSG="feat(rust): add zero-dependency hex encoder/decoder (#${RAND_NUM})"
+                ;;
+
+              ring_buffer)
+                CAP=$((RANDOM % 5 + 3))
+                cat << EOF > "$FILE_PATH"
+          use std::collections::VecDeque;
+
+          struct RingBuffer<T> {
+              buf: VecDeque<T>,
+              cap: usize,
+          }
+
+          impl<T> RingBuffer<T> {
+              fn new(cap: usize) -> Self {
+                  Self { buf: VecDeque::with_capacity(cap), cap }
+              }
+
+              fn push(&mut self, item: T) {
+                  if self.buf.len() == self.cap {
+                      self.buf.pop_front();
+                  }
+                  self.buf.push_back(item);
+              }
+          }
+
+          fn main() {
+              let mut rb = RingBuffer::new(${CAP});
+              for i in 1..=(${CAP} + 2) {
+                  rb.push(i * 10);
+              }
+              println!("[Ring ${RAND_NUM}] State: {:?}", rb.buf);
+          }
+          EOF
+                MSG="feat(rust): add generic fixed-capacity ring buffer (#${RAND_NUM})"
+                ;;
+
+              lru_cache)
+                cat << EOF > "$FILE_PATH"
+          use std::collections::{HashMap, VecDeque};
+
+          struct BoundedCache {
+              map: HashMap<String, usize>,
+              order: VecDeque<String>,
+              limit: usize,
+          }
+
+          impl BoundedCache {
+              fn put(&mut self, key: &str, val: usize) {
+                  if !self.map.contains_key(key) && self.order.len() >= self.limit {
+                      if let Some(oldest) = self.order.pop_front() {
+                          self.map.remove(&oldest);
+                      }
+                  }
+                  self.map.insert(key.to_string(), val);
+                  self.order.push_back(key.to_string());
+              }
+          }
+
+          fn main() {
+              let mut cache = BoundedCache { map: HashMap::new(), order: VecDeque::new(), limit: 2 };
+              cache.put("nodeA", ${RAND_NUM});
+              cache.put("nodeB", ${RAND_NUM} + 1);
+              cache.put("nodeC", ${RAND_NUM} + 2);
+              println!("Active cache keys: {:?}", cache.order);
+          }
+          EOF
+                MSG="feat(rust): add bounded key-value eviction cache (#${RAND_NUM})"
+                ;;
+
+              ip_classifier)
+                OCTET=$((RANDOM % 250 + 1))
+                cat << EOF > "$FILE_PATH"
+          use std::net::Ipv4Addr;
+
+          fn classify_ipv4(addr: &str) -> &'static str {
+              match addr.parse::<Ipv4Addr>() {
+                  Ok(ip) if ip.is_private() => "private",
+                  Ok(ip) if ip.is_loopback() => "loopback",
+                  Ok(_) => "public",
+                  Err(_) => "invalid",
+              }
+          }
+
+          fn main() {
+              let sample = format!("10.0.2.{}", ${OCTET});
+              println!("[Net ${RAND_NUM}] {} -> {}", sample, classify_ipv4(&sample));
+          }
+          EOF
+                MSG="feat(rust): add IPv4 subnet range classifier (#${RAND_NUM})"
+                ;;
+
+              bounded_queue)
+                SLOTS=$((RANDOM % 3 + 2))
+                cat << EOF > "$FILE_PATH"
+          use std::sync::mpsc::sync_channel;
+          use std::thread;
+
+          fn main() {
+              let (tx, rx) = sync_channel::<usize>(${SLOTS});
+              let producer = thread::spawn(move || {
+                  for task in 1..=5 {
+                      tx.send(task).unwrap();
+                      println!("[Queue ${RAND_NUM}] Enqueued task {}", task);
+                  }
+              });
+
+              for received in rx {
+                  println!("[Queue ${RAND_NUM}] Consumed task {}", received);
+              }
+              producer.join().unwrap();
+          }
+          EOF
+                MSG="feat(rust): add bounded synchronous channel queue (#${RAND_NUM})"
+                ;;
+            esac
+
+            git add "$FILE_PATH"
+            git commit -m "$MSG"
+          done
+
+          git push -u origin "$BRANCH_NAME"
+          echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Open unmerged Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create \
+            --base main \
+            --head "${{ steps.commits.outputs.branch_name }}" \
+            --title "feat(rust): add 5 randomized Rust utilities (${{ steps.commits.outputs.run_id }})" \
+            --body "Automated PR adding 5 newly generated Rust utility modules under \`rust-utils/${{ steps.commits.outputs.run_id }}/\`. Ready for manual merge."
