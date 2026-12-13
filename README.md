@@ -1,5 +1,6 @@
-
 <div align="center">
+
+<img src="./assets/cor.png" alt="SentinelCore Logo" width="110" style="margin-bottom: 15px;" />
 
 # SentinelCore
 
@@ -83,101 +84,3 @@ SentinelCore/
 │   └── eventBuffer.js
 │
 └── README.md
-```
-
-## Getting Started
-
-### Prerequisites
-
-- Go 1.18 or higher
-- Rust (stable)
-- Node.js 18 or higher
-- Git
-
-### Clone the Repository
-
-```bash
-git clone https://github.com/rohann-hub/SentinelCore.git
-cd SentinelCore
-```
-
-## Usage
-
-Once the relevant modules are merged, they can be imported
-or tested independently.
-
-### JavaScript
-
-```javascript
-const { sha256 } = require('./javascript/hash');
-
-console.log(sha256('SentinelCore'));
-```
-
-### Go
-
-Compile the utility package:
-
-```bash
-cd examples/go
-go test *.go
-```
-
-### Rust
-
-Run the checksum utility test:
-
-```bash
-cd examples/rust
-rustc --test checksum.rs -o checksum_test
-./checksum_test
-```
-
-## Development Roadmap
-
-- [ ] Centralized monitoring engine
-- [ ] Cross-language communication
-- [ ] REST API integration
-- [ ] Advanced security utilities
-- [ ] Real-time event processing
-- [ ] Comprehensive automated testing
-- [ ] CI/CD integration
-- [ ] Docker support
-- [ ] Developer documentation
-
-## Contributing
-
-Contributions, bug reports, and feature suggestions are welcome.
-
-1. Fork the repository.
-2. Create a feature branch.
-3. Commit your changes.
-4. Push your branch.
-5. Open a pull request.
-
-```bash
-git checkout -b feat/new-feature
-git add .
-git commit -m "feat: add new feature"
-git push origin feat/new-feature
-```
-
-## Project Status
-
-SentinelCore is currently under active development.
-The utility modules are experimental and should be reviewed
-and tested before production use.
-
-## Author
-
-Developed and maintained by [rohann-hub](https://github.com/rohann-hub).
-
----
-
-<div align="center">
-
-**Build securely. Scale reliably.**
-
-If you find this project useful, consider giving it a ⭐.
-
-</div>
