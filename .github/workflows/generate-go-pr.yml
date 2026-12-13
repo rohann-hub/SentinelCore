@@ -1,0 +1,185 @@
+name: Generate Go PR Commits
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_prefix:
+        description: 'Branch prefix for the PR'
+        required: false
+        default: 'feat/go-utils'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  create-go-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "rohann-hub"
+          git config user.email "rohann-hub@users.noreply.github.com"
+
+      - name: Create new branch and generate 5 Go commits
+        id: commits
+        run: |
+          BRANCH_NAME="${{ github.event.inputs.branch_prefix }}-$(date +%Y%m%d-%H%M%S)"
+          git checkout -b "$BRANCH_NAME"
+          mkdir -p go-utils
+
+          # Commit 1: SHA-256 Hasher
+          cat << 'EOF' > go-utils/hasher.go
+          package main
+
+          import (
+          	"crypto/sha256"
+          	"fmt"
+          )
+
+          func HashSHA256(data string) string {
+          	sum := sha256.Sum256([]byte(data))
+          	return fmt.Sprintf("%x", sum)
+          }
+
+          func main() {
+          	fmt.Println("SentinelCore Hash:", HashSHA256("sentinel-core-payload"))
+          }
+          EOF
+          git add go-utils/hasher.go
+          git commit -m "feat(go): add SHA-256 string hashing utility"
+
+          # Commit 2: Concurrent Worker Pool
+          cat << 'EOF' > go-utils/worker_pool.go
+          package main
+
+          import (
+          	"fmt"
+          	"sync"
+          )
+
+          func worker(id int, jobs <-chan int, wg *sync.WaitGroup) {
+          	defer wg.Done()
+          	for j := range jobs {
+          		fmt.Printf("Worker %d processed task %d\n", id, j)
+          	}
+          }
+
+          func main() {
+          	jobs := make(chan int, 5)
+          	var wg sync.WaitGroup
+          	for w := 1; w <= 3; w++ {
+          		wg.Add(1)
+          		go worker(w, jobs, &wg)
+          	}
+          	for j := 1; j <= 5; j++ {
+          		jobs <- j
+          	}
+          	close(jobs)
+          	wg.Wait()
+          }
+          EOF
+          git add go-utils/worker_pool.go
+          git commit -m "feat(go): add concurrent worker pool pattern"
+
+          # Commit 3: Token Bucket Rate Limiter
+          cat << 'EOF' > go-utils/rate_limiter.go
+          package main
+
+          import (
+          	"fmt"
+          	"time"
+          )
+
+          func main() {
+          	limiter := time.Tick(150 * time.Millisecond)
+          	for req := 1; req <= 4; req++ {
+          		<-limiter
+          		fmt.Printf("Request %d allowed at %v\n", req, time.Now().Format("15:04:05.000"))
+          	}
+          }
+          EOF
+          git add go-utils/rate_limiter.go
+          git commit -m "feat(go): add ticker-based rate limiter"
+
+          # Commit 4: Exponential Backoff Retry
+          cat << 'EOF' > go-utils/retry.go
+          package main
+
+          import (
+          	"errors"
+          	"fmt"
+          	"time"
+          )
+
+          func Retry(attempts int, sleep time.Duration, fn func() error) error {
+          	for i := 0; i < attempts; i++ {
+          		if err := fn(); err == nil {
+          			return nil
+          		}
+          		time.Sleep(sleep)
+          		sleep *= 2
+          	}
+          	return errors.New("all retry attempts failed")
+          }
+
+          func main() {
+          	count := 0
+          	err := Retry(3, 50*time.Millisecond, func() error {
+          		count++
+          		if count < 3 {
+          			return errors.New("temporary failure")
+          		}
+          		fmt.Println("Succeeded on attempt", count)
+          		return nil
+          	})
+          	if err != nil {
+          		fmt.Println("Error:", err)
+          	}
+          }
+          EOF
+          git add go-utils/retry.go
+          git commit -m "feat(go): add exponential backoff retry helper"
+
+          # Commit 5: Port Reachability Checker
+          cat << 'EOF' > go-utils/port_check.go
+          package main
+
+          import (
+          	"fmt"
+          	"net"
+          	"time"
+          )
+
+          func IsPortOpen(host string, port int, timeout time.Duration) bool {
+          	target := fmt.Sprintf("%s:%d", host, port)
+          	conn, err := net.DialTimeout("tcp", target, timeout)
+          	if err != nil {
+          		return false
+          	}
+          	_ = conn.Close()
+          	return true
+          }
+
+          func main() {
+          	fmt.Println("Localhost:80 open?", IsPortOpen("127.0.0.1", 80, 300*time.Millisecond))
+          }
+          EOF
+          git add go-utils/port_check.go
+          git commit -m "feat(go): add TCP port reachability checker"
+
+          git push -u origin "$BRANCH_NAME"
+          echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Open unmerged Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create \
+            --base main \
+            --head "${{ steps.commits.outputs.branch_name }}" \
+            --title "feat(go): add 5 core Go utilities" \
+            --body "Automated PR adding 5 standalone Go utility modules (`hasher.go`, `worker_pool.go`, `rate_limiter.go`, `retry.go`, `port_check.go`). Ready for manual review and merge."
