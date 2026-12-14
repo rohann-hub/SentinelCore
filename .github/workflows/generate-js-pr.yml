@@ -1,0 +1,295 @@
+name: Generate JavaScript PR Commits
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_prefix:
+        description: 'Branch prefix for the PR'
+        required: false
+        default: 'feat/js-utils'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  create-js-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "rohann-hub"
+          git config user.email "rohann-hub@users.noreply.github.com"
+
+      - name: Create new branch and generate 5 randomized JavaScript commits
+        id: commits
+        run: |
+          RUN_ID=$(date +%Y%m%d-%H%M%S)
+          PREFIX="${{ github.event.inputs.branch_prefix || 'feat/js-utils' }}"
+          BRANCH_NAME="${PREFIX}-${RUN_ID}"
+          TARGET_DIR="js-utils/${RUN_ID}"
+
+          git checkout -b "$BRANCH_NAME"
+          mkdir -p "$TARGET_DIR"
+
+          # Shuffle 10 templates and pick 5 unique ones per run
+          SELECTED=$(shuf -e sha256_hasher task_queue rate_limiter retry_backoff tcp_probe base64_codec ring_buffer lru_cache ipv4_classifier async_semaphore -n 5)
+
+          for ITEM in $SELECTED; do
+            RAND_NUM=$((RANDOM % 9000 + 1000))
+            FILE_PATH="${TARGET_DIR}/${ITEM}_${RAND_NUM}.js"
+
+            case "$ITEM" in
+              sha256_hasher)
+                cat << EOF > "$FILE_PATH"
+          const crypto = require('crypto');
+
+          function hashPayload(input) {
+            return crypto.createHash('sha256').update(input).digest('hex');
+          }
+
+          const payload = \`sentinel-js-node-${RAND_NUM}\`;
+          console.log('SHA-256:', hashPayload(payload));
+          EOF
+                MSG="feat(js): add SHA-256 payload hasher (#${RAND_NUM})"
+                ;;
+
+              task_queue)
+                CONCURRENCY=$((RANDOM % 4 + 2))
+                cat << EOF > "$FILE_PATH"
+          async function runWorkerPool(tasks, concurrency) {
+            const queue = [...tasks];
+            const workers = Array.from({ length: concurrency }, async (_, id) => {
+              while (queue.length > 0) {
+                const job = queue.shift();
+                await new Promise((r) => setTimeout(r, 15));
+                console.log(\`[Batch ${RAND_NUM}] Worker \${id + 1} processed job \${job}\`);
+              }
+            });
+            await Promise.all(workers);
+          }
+
+          runWorkerPool([1, 2, 3, 4, 5, 6], ${CONCURRENCY});
+          EOF
+                MSG="feat(js): add ${CONCURRENCY}-worker async task queue (#${RAND_NUM})"
+                ;;
+
+              rate_limiter)
+                INTERVAL=$((RANDOM % 150 + 50))
+                cat << EOF > "$FILE_PATH"
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+          async function runRateLimited(count, intervalMs) {
+            for (let req = 1; req <= count; req++) {
+              await sleep(intervalMs);
+              console.log(\`[Limiter ${RAND_NUM}] Request \${req} allowed at \${new Date().toISOString()}\`);
+            }
+          }
+
+          runRateLimited(4, ${INTERVAL});
+          EOF
+                MSG="feat(js): add ${INTERVAL}ms interval rate limiter (#${RAND_NUM})"
+                ;;
+
+              retry_backoff)
+                ATTEMPTS=$((RANDOM % 3 + 3))
+                cat << EOF > "$FILE_PATH"
+          async function retryWithBackoff(fn, attempts = ${ATTEMPTS}, delayMs = 30) {
+            let currentDelay = delayMs;
+            for (let i = 1; i <= attempts; i++) {
+              try {
+                return await fn();
+              } catch (err) {
+                if (i === attempts) throw err;
+                await new Promise((r) => setTimeout(r, currentDelay));
+                currentDelay *= 2;
+              }
+            }
+          }
+
+          let tries = 0;
+          retryWithBackoff(async () => {
+            tries++;
+            if (tries < 2) throw new Error('transient failure');
+            console.log(\`[Task ${RAND_NUM}] Succeeded on attempt \${tries}\`);
+          });
+          EOF
+                MSG="feat(js): add exponential backoff retry helper (#${RAND_NUM})"
+                ;;
+
+              tcp_probe)
+                PORT=$((RANDOM % 8000 + 1024))
+                cat << EOF > "$FILE_PATH"
+          const net = require('net');
+
+          function checkTcpPort(host, port, timeoutMs = 200) {
+            return new Promise((resolve) => {
+              const socket = new net.Socket();
+              socket.setTimeout(timeoutMs);
+              socket.once('connect', () => {
+                socket.destroy();
+                resolve(true);
+              });
+              socket.once('timeout', () => {
+                socket.destroy();
+                resolve(false);
+              });
+              socket.once('error', () => resolve(false));
+              socket.connect(port, host);
+            });
+          }
+
+          checkTcpPort('127.0.0.1', ${PORT}).then((open) => {
+            console.log(\`[Probe ${RAND_NUM}] 127.0.0.1:${PORT} open=\${open}\`);
+          });
+          EOF
+                MSG="feat(js): add TCP port reachability probe for port ${PORT} (#${RAND_NUM})"
+                ;;
+
+              base64_codec)
+                cat << EOF > "$FILE_PATH"
+          const raw = \`SentinelCore-JS-${RAND_NUM}\`;
+          const encoded = Buffer.from(raw, 'utf8').toString('base64');
+          const decoded = Buffer.from(encoded, 'base64').toString('utf8');
+
+          console.log(\`Encoded: \${encoded} | Decoded: \${decoded}\`);
+          EOF
+                MSG="feat(js): add Base64 token encoder/decoder (#${RAND_NUM})"
+                ;;
+
+              ring_buffer)
+                CAP=$((RANDOM % 5 + 3))
+                cat << EOF > "$FILE_PATH"
+          class RingBuffer {
+            constructor(capacity) {
+              this.capacity = capacity;
+              this.buffer = [];
+            }
+
+            push(item) {
+              if (this.buffer.length >= this.capacity) {
+                this.buffer.shift();
+              }
+              this.buffer.push(item);
+            }
+          }
+
+          const rb = new RingBuffer(${CAP});
+          for (let i = 1; i <= ${CAP} + 2; i++) {
+            rb.push(i * 10);
+          }
+          console.log(\`[Ring ${RAND_NUM}] State:\`, rb.buffer);
+          EOF
+                MSG="feat(js): add fixed-capacity ring buffer (#${RAND_NUM})"
+                ;;
+
+              lru_cache)
+                cat << EOF > "$FILE_PATH"
+          class BoundedCache {
+            constructor(limit) {
+              this.limit = limit;
+              this.store = new Map();
+            }
+
+            put(key, value) {
+              if (this.store.has(key)) {
+                this.store.delete(key);
+              } else if (this.store.size >= this.limit) {
+                const oldestKey = this.store.keys().next().value;
+                this.store.delete(oldestKey);
+              }
+              this.store.set(key, value);
+            }
+          }
+
+          const cache = new BoundedCache(2);
+          cache.put('nodeA', ${RAND_NUM});
+          cache.put('nodeB', ${RAND_NUM} + 1);
+          cache.put('nodeC', ${RAND_NUM} + 2);
+          console.log('Active cache keys:', [...cache.store.keys()]);
+          EOF
+                MSG="feat(js): add Map-backed LRU eviction cache (#${RAND_NUM})"
+                ;;
+
+              ipv4_classifier)
+                OCTET=$((RANDOM % 250 + 1))
+                cat << EOF > "$FILE_PATH"
+          const net = require('net');
+
+          function classifyIPv4(ip) {
+            if (!net.isIPv4(ip)) return 'invalid';
+            if (ip.startsWith('10.') || ip.startsWith('192.168.')) return 'private';
+            if (ip.startsWith('127.')) return 'loopback';
+            return 'public';
+          }
+
+          const sample = \`10.0.3.${OCTET}\`;
+          console.log(\`[Net ${RAND_NUM}] \${sample} -> \${classifyIPv4(sample)}\`);
+          EOF
+                MSG="feat(js): add IPv4 subnet range classifier (#${RAND_NUM})"
+                ;;
+
+              async_semaphore)
+                SLOTS=$((RANDOM % 3 + 2))
+                cat << EOF > "$FILE_PATH"
+          class Semaphore {
+            constructor(max) {
+              this.max = max;
+              this.active = 0;
+              this.queue = [];
+            }
+
+            acquire() {
+              if (this.active < this.max) {
+                this.active++;
+                return Promise.resolve();
+              }
+              return new Promise((resolve) => this.queue.push(resolve));
+            }
+
+            release() {
+              this.active--;
+              if (this.queue.length > 0) {
+                this.active++;
+                const next = this.queue.shift();
+                next();
+              }
+            }
+          }
+
+          (async () => {
+            const sem = new Semaphore(${SLOTS});
+            await Promise.all(
+              [1, 2, 3, 4, 5].map(async (task) => {
+                await sem.acquire();
+                await new Promise((r) => setTimeout(r, 20));
+                console.log(\`[Sem ${RAND_NUM}] Completed bounded task \${task}\`);
+                sem.release();
+              })
+            );
+          })();
+          EOF
+                MSG="feat(js): add promise-based concurrency semaphore (#${RAND_NUM})"
+                ;;
+            esac
+
+            git add "$FILE_PATH"
+            git commit -m "$MSG"
+          done
+
+          git push -u origin "$BRANCH_NAME"
+          echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Open unmerged Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create \
+            --base main \
+            --head "${{ steps.commits.outputs.branch_name }}" \
+            --title "feat(js): add 5 randomized JavaScript utilities (${{ steps.commits.outputs.run_id }})" \
+            --body "Automated PR adding 5 newly generated JavaScript utility modules under \`js-utils/${{ steps.commits.outputs.run_id }}/\`. Ready for manual merge."
